@@ -372,7 +372,7 @@ function lerpAngle(a, b, t) {
 const FW = 24, FD = 14, CELL = 0.25, NX = FW / CELL, NZ = FD / CELL, HX = FW / 2, HZ = FD / 2;
 const MOW_R = 1.05;          // maai-straal rond een grasmaaier
 const SPEED = 5.5;           // maximale snelheid (eenheden per seconde)
-const GOAL = 0.9;            // bij dit deel gemaaid is het veld klaar
+const GOAL = 0.95;           // bij dit deel gemaaid is het veld klaar (de rest gaat vanzelf)
 const EDGE = 0.8;            // afstand die de maaier van de heg houdt
 
 // ---------- 3D ----------
@@ -632,7 +632,8 @@ function makeMower(slot, x, z) {
   }
   g.scale.setScalar(1.15);
   scene.add(g);
-  const m = { slot, g, body, wheels, ant, chim, x, z, vx: 0, vz: 0, yaw: 0, spd: 0, bob: 0, puff: 0, pop: 0, motor: null };
+  const m = { slot, g, body, wheels, ant, chim, x, z, vx: 0, vz: 0, yaw: 0, spd: 0, bob: 0, puff: 0, pop: 0, motor: null,
+    y: 0, vy: 0, air: false, airT: 0, airDur: 1, land: 0, jumpCd: 0, crazy: 0, crazyDir: 0, crazyT: 0 };
   g.position.set(x, 0, z);
   if (AC) m.motor = makeMotor(pc.pitch);
   return m;
@@ -653,10 +654,21 @@ function puffBurst(x, y, z, n) {
 }
 const wp = new THREE.Vector3();
 function updateMower(m, ix, iz, dt) {
+  // na een hamburger: 5 seconden zelf zigzaggend en extra snel over het veld
+  if (m.crazy > 0) {
+    m.crazy -= dt; m.crazyT -= dt;
+    if (m.crazyT <= 0) { m.crazyDir += rnd(-2.4, 2.4); m.crazyT = rnd(.25, .6); }
+    m.crazyDir += Math.sin(G.t * 9 + m.slot * 2) * dt * 5;
+    if (Math.abs(m.x) > HX - EDGE - 1.2 || Math.abs(m.z) > HZ - EDGE - 1.2)
+      m.crazyDir = lerpAngle(m.crazyDir, Math.atan2(-m.x, -m.z) + rnd(-.6, .6), Math.min(1, dt * 7));
+    ix = Math.sin(m.crazyDir); iz = Math.cos(m.crazyDir);
+    emit(blobs, m.x + rnd(-.3, .3), rnd(.2, .5), m.z + rnd(-.3, .3), rnd(-.5, .5), rnd(.5, 1.5), rnd(-.5, .5), rnd(.5, .8), rnd(.12, .2), `hsl(${Math.floor(G.t * 400) % 360},90%,62%)`, 2);
+    if (m.crazy <= 0) { m.crazy = 0; sfx.calm(); }
+  }
   let mag = Math.hypot(ix, iz);
   if (mag > 1) { ix /= mag; iz /= mag; mag = 1; }
-  const k = Math.min(1, dt * 9);
-  m.vx += (ix * SPEED - m.vx) * k; m.vz += (iz * SPEED - m.vz) * k;
+  const k = Math.min(1, dt * 9), top = SPEED * (m.crazy > 0 ? 1.9 : 1);
+  m.vx += (ix * top - m.vx) * k; m.vz += (iz * top - m.vz) * k;
   m.x += m.vx * dt; m.z += m.vz * dt;
   if (Math.abs(m.x) > HX - EDGE) { m.x = Math.sign(m.x) * (HX - EDGE); m.vx = 0; }
   if (Math.abs(m.z) > HZ - EDGE) { m.z = Math.sign(m.z) * (HZ - EDGE); m.vz = 0; }
@@ -665,14 +677,33 @@ function updateMower(m, ix, iz, dt) {
   m.spd = sp / SPEED;
   m.bob += dt * (8 + sp * 3);
   const hop = phase === 'win' && !REDUCED ? Math.abs(Math.sin(G.t * 7 + m.slot)) * 0.35 : 0;
-  m.body.position.y = (REDUCED ? 0 : Math.abs(Math.sin(m.bob)) * 0.045 * (0.3 + m.spd)) + hop;
+  m.body.position.y = (REDUCED || m.air ? 0 : Math.abs(Math.sin(m.bob)) * 0.045 * (0.3 + m.spd)) + hop;
   m.body.rotation.x = REDUCED ? 0 : -0.06 * m.spd;
+  m.body.rotation.z = m.crazy > 0 && !REDUCED ? Math.sin(G.t * 22) * 0.18 : 0;
+  // sprong van een schansje: neus omhoog, pirouette in de lucht, plat landen
+  m.jumpCd -= dt;
+  if (m.air) {
+    m.vy -= 20 * dt; m.y += m.vy * dt; m.airT += dt;
+    m.body.rotation.x = clamp(-m.vy * 0.07, -0.5, 0.5);
+    m.body.rotation.y = REDUCED ? 0 : Math.min(1, m.airT / m.airDur) * Math.PI * 2;
+    if (m.y <= 0) {
+      m.y = 0; m.air = false; m.land = 1; m.jumpCd = 0.5; m.body.rotation.y = 0;
+      sfx.land();
+      for (let n = 0; n < 12; n++) {
+        const a = Math.random() * Math.PI * 2, s = rnd(1.5, 3);
+        emit(blobs, m.x + Math.cos(a) * .5, .15, m.z + Math.sin(a) * .5, Math.cos(a) * s, rnd(.4, 1.2), Math.sin(a) * s, rnd(.5, .8), rnd(.18, .3), '#e9e2c8', -0.2, 1);
+      }
+    }
+  }
+  m.land = Math.max(0, m.land - dt * 4);
+  const sq = REDUCED ? 0 : Math.sin(m.land * Math.PI) * 0.22;
+  m.body.scale.set(1 + sq * 0.6, 1 - sq, 1 + sq * 0.6);
   m.ant.rotation.x = REDUCED ? 0 : Math.sin(m.bob * 0.7) * 0.25 - m.spd * 0.35;
   for (const w of m.wheels) w.rotation.x += sp * dt / 0.21;
   // in- en uitpoppen bij meedoen
   m.pop = Math.min(1, m.pop + dt * 2.5);
   m.g.scale.setScalar(1.15 * easeOutBack(m.pop));
-  m.g.position.set(m.x, 0, m.z); m.g.rotation.y = m.yaw;
+  m.g.position.set(m.x, m.y, m.z); m.g.rotation.y = m.yaw;
   // rookwolkjes uit de schoorsteen
   m.puff -= dt;
   if (m.puff <= 0) {
@@ -681,14 +712,14 @@ function updateMower(m, ix, iz, dt) {
     m.chim.getWorldPosition(wp);
     emit(blobs, wp.x, wp.y + 0.25, wp.z, rnd(-.2, .2) - m.vx * .1, rnd(1, 1.6), rnd(-.2, .2) - m.vz * .1, rnd(.7, 1), rnd(.1, .16), '#f4f4f4', -0.3, 1);
   }
-  if (m.motor) motorUpdate(m.motor, m.spd);
-  mowAround(m);
+  if (m.motor) motorUpdate(m.motor, m.crazy > 0 ? 1.8 : m.air ? 1.3 : Math.min(1, m.spd));
+  if (m.y < 0.25) mowAround(m);
 }
 
 let mowedNow = 0;
 function mowAround(m) {
   if (phase === 'title') return;
-  const r = MOW_R, r2 = r * r;
+  const r = MOW_R * (m.crazy > 0 ? 1.25 : 1), r2 = r * r;
   const i0 = Math.max(0, Math.floor((m.x - r + HX) / CELL)), i1 = Math.min(NX - 1, Math.floor((m.x + r + HX) / CELL));
   const j0 = Math.max(0, Math.floor((m.z - r + HZ) / CELL)), j1 = Math.min(NZ - 1, Math.floor((m.z + r + HZ) / CELL));
   let fx = 0;
@@ -768,6 +799,7 @@ function trySpawnMolehill() {
   for (let tries = 0; tries < 40; tries++) {
     const x = rnd(-HX + 1.8, HX - 1.8), z = rnd(-HZ + 1.8, HZ - 1.8);
     if (mowers.some(m => m && Math.hypot(m.x - x, m.z - z) < 4)) continue;
+    if (ramps.some(r => Math.hypot(r.x - x, r.z - z) < 2.6)) continue;
     if (holes.some(h => Math.hypot(h.x - x, h.z - z) < 3)) continue;
     if (!clearOfGrass(x, z, 1.0)) continue;
     makeMolehill(x, z);
@@ -822,6 +854,175 @@ function updateMolehills(dt) {
       h.mole.rotation.y += dt * 14;
       if (h.popT > 1.1) { scene.remove(h.g); holes.splice(n, 1); }
     }
+  }
+}
+
+// ---------- schansjes ----------
+// Verschijnen af en toe op kort gras. Wie eroverheen rijdt (uit elke richting) maakt een sprongetje.
+const RAMP_W = 1.9, RAMP_L = 1.7, RAMP_H = 0.55;
+const rampGeo = (() => {
+  const w = RAMP_W / 2, l = RAMP_L / 2, h = RAMP_H;
+  const A = [-w, 0, -l], B = [w, 0, -l], C = [-w, h, l], D = [w, h, l], E = [-w, 0, l], F = [w, 0, l];
+  const pos = [], uv = [];
+  const tri = (p, q, r, t) => { pos.push(...p, ...q, ...r); uv.push(...t); };
+  tri(A, D, B, [0, 0, 1, 1, 1, 0]); tri(A, C, D, [0, 0, 0, 1, 1, 1]);      // schuine kant (strepen)
+  tri(E, F, D, [0, 0, 0, 0, 0, 0]); tri(E, D, C, [0, 0, 0, 0, 0, 0]);      // achterkant
+  tri(A, E, C, [0, 0, 0, 0, 0, 0]); tri(B, D, F, [0, 0, 0, 0, 0, 0]);      // zijkanten
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.addGroup(0, 6, 0); g.addGroup(6, 12, 1);
+  g.computeVertexNormals();
+  return g;
+})();
+const rampMats = (() => {
+  const c = document.createElement('canvas'); c.width = 8; c.height = 64;
+  const x = c.getContext('2d');
+  for (let k = 0; k < 4; k++) { x.fillStyle = k % 2 ? '#ff6a4d' : '#ffd23f'; x.fillRect(0, k * 16, 8, 16); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter;
+  return [new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide }), lambert('#b5804f', { side: THREE.DoubleSide })];
+})();
+const ramps = [];
+let rampTimer = rnd(10, 18);
+function makeRamp(x, z, yaw) {
+  const g = new THREE.Group();
+  const mesh = new THREE.Mesh(rampGeo, rampMats); mesh.castShadow = true; mesh.receiveShadow = true;
+  g.add(mesh);
+  g.position.set(x, 0, z); g.rotation.y = yaw; g.scale.set(1, 0.001, 1);
+  scene.add(g);
+  ramps.push({ g, x, z, yaw, t: 0, state: 'rise', life: rnd(35, 50) });
+  sfx.ramp();
+  for (let k = 0; k < 10; k++) {
+    const a = Math.random() * Math.PI * 2, s = rnd(1, 2.5);
+    emit(blobs, x, .2, z, Math.cos(a) * s, rnd(1, 2.5), Math.sin(a) * s, rnd(.6, 1), rnd(.12, .2), pick(['#ffd23f', '#ff6a4d', '#ffffff']), 8);
+  }
+}
+function trySpawnRamp() {
+  for (let tries = 0; tries < 50; tries++) {
+    const x = rnd(-HX + 2.2, HX - 2.2), z = rnd(-HZ + 2.2, HZ - 2.2);
+    if (mowers.some(m => m && Math.hypot(m.x - x, m.z - z) < 4)) continue;
+    if (holes.some(h => Math.hypot(h.x - x, h.z - z) < 2.6)) continue;
+    if (!clearOfGrass(x, z, 1.5)) continue;
+    makeRamp(x, z, Math.random() * Math.PI * 2);
+    return;
+  }
+}
+function jump(m) {
+  m.air = true; m.vy = 6.5 + m.spd * 1.5; m.y = 0.01; m.airT = 0; m.airDur = 2 * m.vy / 20;
+  sfx.jump();
+}
+function updateRamps(dt) {
+  if (phase === 'play' && !ramps.length) {
+    rampTimer -= dt;
+    if (rampTimer <= 0) { rampTimer = rnd(15, 30); trySpawnRamp(); }
+  }
+  for (let n = ramps.length - 1; n >= 0; n--) {
+    const r = ramps[n];
+    r.t += dt;
+    if (r.state === 'rise') {
+      const f = Math.min(1, r.t / 0.5);
+      r.g.scale.y = Math.max(0.001, REDUCED ? f : easeOutBack(f));
+      if (f >= 1) { r.state = 'idle'; r.t = 0; }
+    } else if (r.state === 'idle') {
+      if (r.t > r.life) { r.state = 'sink'; r.t = 0; }
+    } else {
+      r.g.scale.y = Math.max(0.001, 1 - r.t / 0.5);
+      if (r.t > 0.5) { scene.remove(r.g); ramps.splice(n, 1); continue; }
+    }
+    if (r.state === 'sink') continue;
+    const c = Math.cos(r.yaw), s = Math.sin(r.yaw);
+    for (const m of mowers) {
+      if (!m || m.air || m.jumpCd > 0 || m.spd < 0.2) continue;
+      const dx = m.x - r.x, dz = m.z - r.z, lx = dx * c - dz * s, lz = dx * s + dz * c;
+      if (Math.abs(lx) < RAMP_W / 2 + 0.25 && Math.abs(lz) < RAMP_L / 2 + 0.25) jump(m);
+    }
+  }
+}
+
+// ---------- regenboog-hamburger ----------
+// Komt hooguit één keer per veld. Wie hem pakt, gaat 5 seconden helemaal los.
+let burger = null;
+function makeBurger(x, z) {
+  const g = new THREE.Group(), inner = new THREE.Group();
+  g.add(inner);
+  const parts = [];
+  const layer = (geo, y, off, sat, light, rotY = 0) => {
+    const mat = lambert('#ffffff'), m = new THREE.Mesh(geo, mat);
+    m.position.y = y; m.rotation.y = rotY; m.castShadow = true; inner.add(m);
+    parts.push({ mat, off, sat, light });
+    return m;
+  };
+  layer(new THREE.CylinderGeometry(.44, .4, .16, 24), .08, 0, .8, .62);          // onderste broodje
+  layer(new THREE.CylinderGeometry(.47, .47, .13, 24), .23, .2, .6, .35);         // burger
+  layer(new THREE.BoxGeometry(.8, .05, .8), .31, .4, .95, .58, Math.PI / 4);      // kaas
+  layer(new THREE.CylinderGeometry(.5, .5, .06, 12), .35, .6, .8, .5);            // sla
+  layer(new THREE.CylinderGeometry(.42, .42, .07, 20), .4, .8, .85, .55);             // tomaat
+  const top = layer(new THREE.SphereGeometry(.45, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), .43, 0, .8, .62);
+  top.scale.y = .7;
+  const seedMat = lambert('#fffbe8');
+  for (let k = 0; k < 8; k++) {
+    const a = k / 8 * Math.PI * 2 + rnd(-.2, .2), r = rnd(.12, .3), y = Math.sqrt(Math.max(0, .45 * .45 - r * r)) * .7;
+    const seed = new THREE.Mesh(new THREE.SphereGeometry(.035, 6, 4), seedMat);
+    seed.scale.set(1, .6, 1.6); seed.position.set(Math.cos(a) * r, .43 + y, Math.sin(a) * r); seed.rotation.y = a;
+    inner.add(seed);
+  }
+  const ring = new THREE.Mesh(new THREE.RingGeometry(.8, 1.0, 40), new THREE.MeshBasicMaterial({ transparent: true, opacity: .55, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.set(x, .7, z);
+  scene.add(ring);
+  g.position.set(x, 1, z); g.scale.setScalar(0.001);
+  g.rotation.x = -0.6;                // naar de camera gekanteld, zodat je de laagjes ziet
+  scene.add(g);
+  burger = { g, inner, parts, ring, x, z, t: 0, out: -1, spark: 0 };
+  sfx.burger();
+}
+function trySpawnBurger() {
+  for (let tries = 0; tries < 30; tries++) {
+    const x = rnd(-HX + 2, HX - 2), z = rnd(-HZ + 2, HZ - 2);
+    if (mowers.some(m => m && Math.hypot(m.x - x, m.z - z) < 5)) continue;
+    if (ramps.some(r => Math.hypot(r.x - x, r.z - z) < 2.5) || holes.some(h => Math.hypot(h.x - x, h.z - z) < 2.5)) continue;
+    makeBurger(x, z);
+    G.burgerDone = true;
+    return;
+  }
+}
+function removeBurger() { if (burger && burger.out < 0) burger.out = 0; }
+function updateBurger(dt) {
+  if (phase === 'play') {
+    G.playT += dt;
+    if (!G.burgerDone && !burger && G.playT > G.burgerAt && mowed < total * 0.7) trySpawnBurger();
+  }
+  const b = burger;
+  if (!b) return;
+  b.t += dt;
+  let sc;
+  if (b.out >= 0) {
+    b.out += dt; sc = Math.max(0.001, 1 - b.out / 0.3);
+    if (b.out > 0.3) { scene.remove(b.g); scene.remove(b.ring); burger = null; return; }
+  } else sc = easeOutBack(Math.min(1, b.t / 0.5));
+  b.g.scale.setScalar(2.1 * sc);
+  b.g.position.y = 1.0 + (REDUCED ? 0 : Math.sin(b.t * 3) * 0.12);
+  b.inner.rotation.y += dt * 1.6;
+  const hue = b.t * 0.22;
+  for (const p of b.parts) p.mat.color.setHSL((p.off + hue) % 1, p.sat, p.light);
+  b.ring.material.color.setHSL((hue + .5) % 1, .9, .6);
+  b.ring.scale.setScalar(1.3 * sc * (1 + (REDUCED ? 0 : Math.sin(b.t * 4) * 0.08)));
+  if (b.out >= 0) return;
+  b.spark -= dt;
+  if (b.spark <= 0) {
+    b.spark = 0.12;
+    const a = Math.random() * Math.PI * 2;
+    emit(blobs, b.x + Math.cos(a) * 1.1, 1.1, b.z + Math.sin(a) * 1.1, 0, rnd(.6, 1.2), 0, rnd(.6, .9), rnd(.08, .13), `hsl(${Math.floor(Math.random() * 360)},90%,65%)`, -0.2, 1);
+  }
+  for (const m of mowers) {
+    if (!m || m.y > 1.5 || Math.hypot(m.x - b.x, m.z - b.z) > MOW_R + 0.35) continue;
+    m.crazy = 5; m.crazyDir = m.yaw; m.crazyT = 0.3;
+    sfx.crazy();
+    for (let k = 0; k < 40; k++) {
+      const a = Math.random() * Math.PI * 2, s = rnd(1.5, 4.5);
+      emit(blobs, b.x, 1, b.z, Math.cos(a) * s, rnd(2, 6), Math.sin(a) * s, rnd(.8, 1.4), rnd(.1, .2), `hsl(${Math.floor(Math.random() * 360)},90%,62%)`, 10);
+    }
+    removeBurger();
+    break;
   }
 }
 
@@ -1028,6 +1229,20 @@ const sfx = {
   grow() { tone(260, 780, .7, .07, 'triangle'); [784, 988, 1175].forEach((f, i) => tone(f, f, .25, .05, 'sine', .3 + i * .1)); },
   join() { tone(660, 660, .14, .2, 'triangle'); tone(990, 990, .25, .2, 'triangle', .13); },
   bye() { tone(700, 300, .3, .12, 'triangle'); },
+  ramp() { [523, 659, 784].forEach((f, i) => tone(f, f, .15, .1, 'triangle', i * .07)); },
+  jump() { tone(330, 990, .45, .16, 'triangle'); tone(500, 1500, .4, .05, 'sine', .05); },
+  burger() { [784, 1047, 1319, 1568].forEach((f, i) => tone(f, f, .18, .08, 'triangle', i * .08)); },
+  crazy() {
+    tone(350, 1500, .3, .14, 'triangle'); tone(1500, 500, .3, .12, 'triangle', .3);      // schuiffluitje
+    const mel = [784, 988, 1175, 988, 784, 659, 784, 523];
+    for (let k = 0; k < 36; k++) {
+      const f = mel[k % 8] * (Math.floor(k / 8) % 2 ? 1.122 : 1), t = .6 + k * .12;
+      tone(f, f * .96, .1, .06, 'square', t);
+      if (k % 2 === 0) tone(196, 110, .1, .14, 'triangle', t);
+    }
+  },
+  calm() { tone(900, 300, .4, .1, 'triangle'); noise(.3, 900, .1); },
+  land() { tone(190, 80, .22, .35); noise(.2, 450, .3); tone(420, 720, .14, .08, 'triangle', .06); },
   win() {
     [523, 659, 784, 1047].forEach((f, i) => tone(f, f * 1.01, .3, .22, 'triangle', i * .12));
     [1047, 1319, 1568].forEach(f => tone(f, f, .9, .14, 'triangle', .52));
@@ -1186,6 +1401,7 @@ function newField() {
   goal.innerHTML = '<span>' + s.icon + '</span>';
   goal.classList.remove('new'); void goal.offsetWidth; goal.classList.add('new');
   phase = 'grow'; G.growT = 0;
+  G.playT = 0; G.burgerAt = rnd(8, 25); G.burgerDone = false;
   updateBar();
   sfx.grow();
 }
@@ -1204,6 +1420,8 @@ function win() {
   sfx.win();
   burst();
   for (const h of holes) popMolehill(h);
+  for (const r of ramps) if (r.state !== 'sink') { r.state = 'sink'; r.t = 0; }
+  removeBurger();
 }
 
 let wakeLock = null;
@@ -1261,6 +1479,8 @@ function update(dt, pads) {
   }
   if (phase !== 'win') updateBar();
   updateMolehills(dt);
+  updateRamps(dt);
+  updateBurger(dt);
 
   // maaigeluid volgt hoeveel er net gemaaid is
   G.mowRate = (G.mowRate || 0) * Math.exp(-dt * 6) + mowedNow;
