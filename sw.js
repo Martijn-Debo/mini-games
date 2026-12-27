@@ -1,6 +1,6 @@
 // Service worker: zorgt dat de spelletjes als app installeerbaar zijn en offline werken.
 // Nieuw spel of nieuwe bestanden? Zet ze in FILES en verhoog VERSION.
-const VERSION = 'spelletjes-v3';
+const VERSION = 'spelletjes-v4';
 
 const SOUNDS = [
   'bird1', 'bird2', 'bird3', 'bird4', 'cat1', 'cat2', 'cat3', 'cat4',
@@ -29,7 +29,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' = langs de browser-cache heen, zodat een nieuwe versie echt vers binnenkomt
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {

@@ -65,13 +65,23 @@
     box-shadow: 0 2px 0 rgb(0 0 0 / .15);
   }
   .tile.soon { opacity: .55; }
-  .tile.wiggle { animation: wiggle .4s; }
+  .tile.wiggle, .update.wiggle { animation: wiggle .4s; }
   @keyframes wiggle {
     25% { transform: rotate(-6deg); }
     75% { transform: rotate(6deg); }
   }
+  .update {
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin: 28px auto 0; padding: 6px 14px; border: 0; border-radius: 99px;
+    background: transparent; color: var(--ink); opacity: .35;
+    font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .update .spin { font-size: 18px; display: inline-block; }
+  .update.busy { opacity: .7; }
+  .update.busy .spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
-    .tile.wiggle { animation: none; }
+    .tile.wiggle, .update.wiggle, .update.busy .spin { animation: none; }
   }
 </style>
 </head>
@@ -79,6 +89,7 @@
 <main>
   <h1>🎈 Spelletjes</h1>
   <div class="grid" id="grid"></div>
+  <button class="update" id="update" aria-label="App verversen"><span class="spin">↻</span><span id="version"></span></button>
 </main>
 
 <script>
@@ -133,6 +144,29 @@
   }
   // Offline spelen en installeren als app
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  // ---------- verversen (voor ouders) ----------
+  // Laat zien welke versie in de cache staat, en haalt bij een tik alles opnieuw op:
+  // service worker en cache weg, pagina herladen; de service worker zet daarna alles vers in de cache.
+  const updateBtn = document.getElementById('update');
+  const showVersion = () => window.caches && caches.keys().then(k => { document.getElementById('version').textContent = k.join(' '); }).catch(() => {});
+  showVersion();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then(showVersion);
+  updateBtn.addEventListener('click', async () => {
+    if (updateBtn.classList.contains('busy')) return;
+    updateBtn.classList.add('busy');
+    try {
+      // Alleen als er internet is, anders zou het spel offline niet meer werken
+      const res = await fetch('manifest.webmanifest?check=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error('offline');
+      if ('serviceWorker' in navigator) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+      location.reload();
+    } catch (e) {
+      updateBtn.classList.remove('busy');
+      updateBtn.classList.remove('wiggle'); void updateBtn.offsetWidth; updateBtn.classList.add('wiggle');
+    }
+  });
 </script>
 </body>
 </html>
