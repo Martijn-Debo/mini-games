@@ -133,6 +133,8 @@ const sfx = {
   clop() { noise(.035, .07, 1500); },
   bonk() { tone(260, 180, .16, .18, 'triangle'); tone(180, 230, .16, .1, 'sine', .14); },
   pass() { tone(988, 988, .14, .1, 'triangle'); tone(1319, 1319, .2, .1, 'triangle', .08); },
+  step(n) { const f = [523, 659, 784][n - 1] || 784; tone(f, f, .18, .14, 'triangle'); tone(f * 1.5, f * 1.5, .22, .08, 'sine', .07); },
+  summit() { [784, 988, 1175, 1568].forEach((f, i) => tone(f, f, .3, .14, 'triangle', i * .1)); tone(1568, 1568, .6, .1, 'sine', .45); },
   crunch() { for (let i = 0; i < 3; i++) noise(.06, .35, rnd(1800, 3200), i * .09); },
   magic() { [784, 988, 1175, 1568, 1976, 2349].forEach((f, i) => tone(f, f, .35, .12, 'sine', .25 + i * .07)); },
   flap() { noise(.18, .06, 700); },
@@ -141,12 +143,20 @@ const sfx = {
 };
 
 // ---------- scherm ----------
-const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const cv = document.getElementById('c'), mainCtx = cv.getContext('2d');
+let ctx = mainCtx;   // tekenfuncties gebruiken 'ctx'; voor de achtergrond wijst die even naar een klein canvas
+// Achtergrond wazig: op lage resolutie tekenen (en waar het kan nog wat blur), dan uitvergroten.
+// Zo vallen het paard en de obstakels beter op.
+const BG_Q = 4;   // css-pixels per achtergrond-pixel
+const bgRaw = document.createElement('canvas'), bgRawCtx = bgRaw.getContext('2d');
+const bgBlur = document.createElement('canvas'), bgBlurCtx = bgBlur.getContext('2d');
+const canFilter = typeof bgBlurCtx.filter === 'string';
 let W = 0, H = 0, S = 1, VW = 100, HX = 20;   // HX = plek van het paard (midden), in eenheden
 function resize() {
   W = innerWidth; H = innerHeight;
   cv.width = W * devicePixelRatio; cv.height = H * devicePixelRatio;
   S = H / 100; VW = W / S;
+  bgRaw.width = bgBlur.width = Math.ceil(W / BG_Q); bgRaw.height = bgBlur.height = Math.ceil(H / BG_Q);
   HX = Math.max(VW * .2, 17);
 }
 addEventListener('resize', resize); resize();
@@ -155,14 +165,29 @@ addEventListener('resize', resize); resize();
 const horse = { y: 0, vy: 0, ph: 0, run: 0, air: 0, wing: 0, flapPh: 0, airT: 0, tilt: 0, buffer: 0, lastClop: 0, standY: 0 };
 const G = {
   phase: 'title',              // title | demo | play
-  time: 0, dist: 0, speed: 0, blocked: false, blockedT: 0,
+  time: 0, dist: 0, speed: 0, cam: 0, blocked: false, blockedT: 0,
   obstacles: [], carrot: null, carrotT: rnd(6, 9), nextGap: 45,
   flying: false, flyT: 0, gliding: false,
   glitter: [], bursts: [], trail: [], emitAcc: 0, twinkleT: 0,
 };
 
 const KINDS = ['baal', 'steen', 'stronk', 'struik'];
+// Berg: drie treden omhoog (elke trede is één sprong, te hoog om er twee tegelijk te nemen),
+// boven een vlaggetje, en aan de andere kant vanzelf naar beneden huppen.
+const TIER = 13;
+const MOUNTAIN = [[TIER, 44, 1], [TIER * 2, 44, 2], [TIER * 3, 48, 3], [TIER * 2, 16, 0], [TIER, 16, 0]];
+let mountainId = 0;
+function spawnMountain() {
+  const id = ++mountainId;
+  let x = VW + 4;
+  MOUNTAIN.forEach(([h, w, tier], i) => {
+    G.obstacles.push({ kind: 'berg', x, w, h, tier, group: id, top: tier === 3, last: i === MOUNTAIN.length - 1, passed: false, cheered: false, seed: Math.random() });
+    x += w;
+  });
+}
 function spawnObstacle() {
+  G.spawned = (G.spawned || 0) + 1;
+  if (G.spawned > 2 && Math.random() < .22) { spawnMountain(); return; }
   const kind = pick(KINDS);
   const size = { baal: [15, 11], steen: [12, 8], stronk: [9, 12], struik: [16, 11] }[kind];
   G.obstacles.push({ kind, x: VW + 4, w: size[0], h: size[1], passed: false, cheered: false, seed: Math.random() });
@@ -237,7 +262,7 @@ function update(dt) {
   for (const o of G.obstacles) {
     if (o.passed) continue;
     const gap = o.x - (HX + FRONT);
-    if (horse.y >= o.h - 1) { if (gap - dx <= 0) o.passed = true; continue; }
+    if (horse.y >= o.h - 1) { if (gap - dx <= 0) { o.passed = true; if (o.tier && G.phase === 'play' && !G.flying) sfx.step(o.tier); } continue; }
     if (gap - dx < 0) { dx = Math.max(0, gap); G.blocked = true; }
     break;
   }
@@ -251,7 +276,9 @@ function update(dt) {
     o.x -= dx;
     if (o.passed && !o.cheered && o.x + o.w < HX - BACK) {
       o.cheered = true;
-      if (G.phase === 'play' && !G.flying) { sfx.pass(); burst(o.x + o.w / 2, GROUND - o.h - 4, 10); }
+      if (G.phase !== 'play' || G.flying || (o.kind === 'berg' && !o.top)) continue;
+      if (o.top) { sfx.summit(); burst(o.x + o.w / 2, GROUND - o.h - 8, 40); }   // de top gehaald!
+      else { sfx.pass(); burst(o.x + o.w / 2, GROUND - o.h - 4, 10); }
     }
   }
   G.obstacles = G.obstacles.filter(o => o.x + o.w > -10);
@@ -285,7 +312,9 @@ function update(dt) {
 
   // ---- paard ----
   if (G.flying) {
-    const target = FLY_ALT + (reduceMotion ? 0 : Math.sin(G.time * 2.2) * 2.5);
+    let alt = FLY_ALT;
+    for (const o of G.obstacles) if (o.x < HX + FRONT + 40 && o.x + o.w > HX - BACK - 5) alt = Math.max(alt, o.h + 10);
+    const target = alt + (reduceMotion ? 0 : Math.sin(G.time * 2.2) * 2.5);
     horse.vy = lerp(horse.vy, (target - horse.y) * 2.5, Math.min(1, dt * 4));
     horse.y += horse.vy * dt;
     horse.flapPh += dt * (reduceMotion ? 6 : 9);
@@ -345,6 +374,9 @@ function update(dt) {
   }
   G.trail = G.trail.map(seg => seg.filter(p => p.x > -10)).filter((seg, i, a) => seg.length || i === a.length - 1);
 
+  // camera schuift mee omhoog als het paard hoog komt (boven op de berg)
+  G.cam += (Math.max(0, horse.y - 36) - G.cam) * Math.min(1, dt * 5);
+
   // hint: knop gaat pulseren als het paard een tijdje stilstaat
   jumpBtn.classList.toggle('hint', G.phase === 'play' && G.blockedT > 1.2);
 }
@@ -372,7 +404,7 @@ function ellipse(x, y, rx, ry, rot = 0) { ctx.beginPath(); ctx.ellipse(x, y, rx,
 function drawBackground() {
   const g = ctx.createLinearGradient(0, 0, 0, GROUND);
   g.addColorStop(0, '#8fd3ff'); g.addColorStop(1, '#e4f6ff');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, VW, 100);
+  ctx.fillStyle = g; ctx.fillRect(0, -G.cam - 1, VW, 102 + G.cam);
   // zon
   ctx.fillStyle = 'rgb(255 236 140 / .5)'; circle(VW - 26, 16, 11);
   ctx.fillStyle = '#ffe066'; circle(VW - 26, 16, 8);
@@ -388,17 +420,11 @@ function drawBackground() {
   // grond
   ctx.fillStyle = '#7cc95a'; ctx.fillRect(0, GROUND, VW, 100 - GROUND);
   ctx.fillStyle = '#6ab84a'; ctx.fillRect(0, GROUND, VW, 1.2);
-  ctx.fillStyle = '#e3c48f'; ctx.fillRect(0, GROUND + 6, VW, 8);   // zandpad
-  ctx.fillStyle = '#d5b37a';
-  for (let i = 0; i < 30; i++) {
-    const span = VW + 20, x = ((i * 23.7 - G.dist) % span + span) % span - 10;
-    ellipse(x, GROUND + 8 + (i % 3) * 2, 1.2, .6);
-  }
   // bloemetjes en sprietjes
   const cols = ['#ff6fa8', '#ffd23f', '#ffffff', '#b98cff'];
   for (let i = 0; i < 18; i++) {
     const span = VW + 20, x = ((i * 31.3 - G.dist) % span + span) % span - 10;
-    const y = i % 2 ? GROUND + 3 : GROUND + 17 + (i % 3);
+    const y = i % 2 ? GROUND + 4 : GROUND + 12 + (i % 3) * 2;
     ctx.strokeStyle = '#4f9e35'; ctx.lineWidth = .5;
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - 2.5); ctx.stroke();
     ctx.fillStyle = cols[i % 4]; circle(x, y - 3, 1.1);
@@ -452,6 +478,39 @@ function drawObstacle(o) {
     ctx.fillStyle = '#ff4f6d';
     const b = [[.2, .5], [.45, .3], [.7, .55], [.82, .3], [.55, .8], [.3, .2]];
     for (const [bx, by] of b) circle(x + w * bx, y - h * by, .9);
+  }
+}
+function drawMountain(blocks) {
+  const x0 = blocks[0].x, x1 = blocks[blocks.length - 1].x + blocks[blocks.length - 1].w;
+  ctx.fillStyle = 'rgb(0 0 0 / .12)'; ellipse((x0 + x1) / 2, GROUND + .5, (x1 - x0) * .55, 1.6);
+  // rots
+  for (const b of blocks) { ctx.fillStyle = '#b08d6a'; roundRect(b.x, GROUND - b.h, b.w + .3, b.h, 1.2); ctx.fill(); }
+  for (const b of blocks) {
+    // schaduwkant aan de voorkant van elke trede omhoog, lichte kant aan de achterkant omlaag
+    ctx.fillStyle = b.tier ? '#977452' : '#c4a27e';
+    if (b.tier) ctx.fillRect(b.x, GROUND - b.h + 1.5, 2.2, b.h - 1.5);
+    else ctx.fillRect(b.x + b.w - 2.2, GROUND - b.h + 1.5, 2.2, b.h - 1.5);
+    // steentjes in de rots
+    ctx.fillStyle = '#9c7b5a';
+    for (let i = 0; i < Math.floor(b.w / 9); i++) {
+      const r = (b.seed * 997 + i * 61.7) % 1, q = (b.seed * 431 + i * 17.3) % 1;
+      ellipse(b.x + 4 + r * (b.w - 8), GROUND - 3 - q * (b.h - 6), 1.6, 1);
+    }
+    // gras bovenop
+    ctx.fillStyle = '#6cc04a'; roundRect(b.x - .4, GROUND - b.h - 1, b.w + 1.1, 3, 1.4); ctx.fill();
+    ctx.fillStyle = '#8bd866'; ctx.fillRect(b.x + 1, GROUND - b.h - .6, b.w - 1.5, .8);
+    if (b.tier) {   // stipjes = hoeveelste trede
+      ctx.fillStyle = '#fff6b0';
+      for (let i = 0; i < b.tier; i++) star(b.x + 6 + i * 4.5, GROUND - b.h + 5, 1.6);
+    }
+    if (b.top) {   // vlaggetje op de top
+      const fx = b.x + b.w * .6, fy = GROUND - b.h - 1;
+      ctx.strokeStyle = '#6b4a2e'; ctx.lineWidth = .7; ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx, fy - 14); ctx.stroke();
+      const wave = reduceMotion ? 0 : Math.sin(G.time * 5) * 1;
+      ctx.fillStyle = '#ff6fa8';
+      ctx.beginPath(); ctx.moveTo(fx, fy - 14); ctx.quadraticCurveTo(fx + 4, fy - 13 + wave, fx + 8, fy - 11.5); ctx.quadraticCurveTo(fx + 4, fy - 10 - wave, fx, fy - 9); ctx.fill();
+      ctx.fillStyle = '#ffd23f'; circle(fx, fy - 14.3, .8);
+    }
   }
 }
 function roundRect(x, y, w, h, r) {
@@ -633,10 +692,27 @@ function drawTrail() {
 }
 
 function draw() {
-  ctx.setTransform(devicePixelRatio * S, 0, 0, devicePixelRatio * S, 0, 0);
+  ctx = bgRawCtx;
+  ctx.setTransform(S / BG_Q, 0, 0, S / BG_Q, 0, G.cam * S / BG_Q);
   drawBackground();
+  let bg = bgRaw;
+  if (canFilter) {
+    bgBlurCtx.filter = 'none'; bgBlurCtx.drawImage(bgRaw, 0, 0);   // dekkende basis, zodat de randen niet doorschijnen
+    bgBlurCtx.filter = 'blur(1.3px)'; bgBlurCtx.drawImage(bgRaw, 0, 0);
+    bg = bgBlur;
+  }
+  ctx = mainCtx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bg, 0, 0, bg.width, bg.height, 0, 0, bg.width * BG_Q * devicePixelRatio, bg.height * BG_Q * devicePixelRatio);
+  ctx.setTransform(devicePixelRatio * S, 0, 0, devicePixelRatio * S, 0, devicePixelRatio * S * G.cam);
+  ctx.fillStyle = '#6ab84a'; ctx.fillRect(0, GROUND - .2, VW, 1);   // scherpe grondlijn waar alles op staat
   drawTrail();
-  for (const o of G.obstacles) drawObstacle(o);
+  const groups = new Set();
+  for (const o of G.obstacles) {
+    if (o.kind !== 'berg') drawObstacle(o);
+    else if (!groups.has(o.group)) { groups.add(o.group); drawMountain(G.obstacles.filter(b => b.group === o.group)); }
+  }
   if (G.carrot) drawCarrot(G.carrot);
   drawGlitter(G.glitter);
   drawHorse();
@@ -713,8 +789,9 @@ function frame(now) {
 if (/[?&]auto/.test(location.search)) {
   document.getElementById('title').classList.add('hidden');
   G.phase = 'play'; G.carrotT = 3;
-  const errs = new Set(); let blocks = 0, passes = 0, carrots = 0, wasBlocked = false, wasFlying = false, maxBlock = 0;
+  const errs = new Set(); let blocks = 0, passes = 0, carrots = 0, summits = 0, tiersInAir = 0, wasAir = false, magic = false, wasBlocked = false, wasFlying = false, maxBlock = 0;
   for (let i = 0; i < 30 * 300; i++) {
+    const tiersBefore = new Set(G.obstacles.filter(o => o.passed && o.tier));
     update(1 / 30);
     if (G.blocked && !wasBlocked) blocks++;
     wasBlocked = G.blocked;
@@ -722,6 +799,13 @@ if (/[?&]auto/.test(location.search)) {
     if (G.flying && !wasFlying) carrots++;
     wasFlying = G.flying;
     if (G.blockedT > .5) jump();
+    // per sprong mag er maar één bergtrede bij komen (behalve als eenhoorn)
+    const inAir = horse.y > support() + .5 || G.flying || G.gliding;
+    if (inAir && !wasAir) { tiersInAir = 0; magic = false; }
+    if (G.flying || G.gliding) magic = true;
+    wasAir = inAir;
+    for (const o of G.obstacles) if (o.passed && o.tier && !tiersBefore.has(o) && ++tiersInAir > 1 && !magic) errs.add('twee-treden-in-een-sprong');
+    if (G.obstacles.some(o => o.top && o.cheered && !o.counted2 && (o.counted2 = true))) summits++;
     for (const o of G.obstacles) {
       if (o.cheered && !o.counted) { o.counted = true; passes++; }
       // paard mag nooit ín een obstakel staan
@@ -729,7 +813,7 @@ if (/[?&]auto/.test(location.search)) {
     }
     if (G.blocked && G.flying && G.blockedT > .4) errs.add('vast-tijdens-vliegen');
   }
-  document.title = `vast=${blocks} over=${passes} wortels=${carrots} langst-vast=${maxBlock.toFixed(1)}s ` + (errs.size ? [...errs].join(',') : 'ok');
+  document.title = `bergen=${summits} vast=${blocks} over=${passes} wortels=${carrots} langst-vast=${maxBlock.toFixed(1)}s ` + (errs.size ? [...errs].join(',') : 'ok');
 }
 requestAnimationFrame(frame);
 </script>
