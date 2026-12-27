@@ -172,18 +172,32 @@ const G = {
 };
 
 const KINDS = ['baal', 'steen', 'stronk', 'struik'];
-// Berg: drie treden omhoog (elke trede is één sprong, te hoog om er twee tegelijk te nemen),
-// boven een vlaggetje, en aan de andere kant vanzelf naar beneden huppen.
+// Berg: links een trap van drie smalle treden (elke trede is één sprong), boven een vlaggetje,
+// rechts een gladde helling waar het paardje vanzelf vanaf huppelt.
 const TIER = 13;
-const MOUNTAIN = [[TIER, 44, 1], [TIER * 2, 44, 2], [TIER * 3, 48, 3], [TIER * 2, 16, 0], [TIER, 16, 0]];
+const STAIRS = [[TIER, 20, 1], [TIER * 2, 20, 2], [TIER * 3, 30, 3]];
+const SLOPE_W = 26, SLOPE_N = 6;   // helling: onzichtbare blokjes die de schuine lijn volgen
 let mountainId = 0;
+// hoogte van de getekende helling op afstand d vanaf de top (zelfde kromme als in drawMountain)
+function slopeHeight(d) {
+  const th = TIER * 3, cx = SLOPE_W * .55, cy = th * .85;
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 20; k++) { const t = (lo + hi) / 2, x = 2 * (1 - t) * t * cx + t * t * SLOPE_W; if (x < d) lo = t; else hi = t; }
+  const t = lo;
+  return (1 - t) * (1 - t) * th + 2 * (1 - t) * t * cy;
+}
 function spawnMountain() {
   const id = ++mountainId;
   let x = VW + 4;
-  MOUNTAIN.forEach(([h, w, tier], i) => {
-    G.obstacles.push({ kind: 'berg', x, w, h, tier, group: id, top: tier === 3, last: i === MOUNTAIN.length - 1, passed: false, cheered: false, seed: Math.random() });
+  for (const [h, w, tier] of STAIRS) {
+    G.obstacles.push({ kind: 'berg', x, w, h, tier, group: id, top: tier === 3, passed: false, cheered: false, seed: Math.random() });
     x += w;
-  });
+  }
+  const bw = SLOPE_W / SLOPE_N;
+  for (let i = 0; i < SLOPE_N; i++) {
+    G.obstacles.push({ kind: 'berg', x, w: bw, h: slopeHeight(i * bw), tier: 0, slope: true, group: id, passed: false, cheered: false });
+    x += bw;
+  }
 }
 function spawnObstacle() {
   G.spawned = (G.spawned || 0) + 1;
@@ -198,12 +212,14 @@ function spawnCarrot() {
 }
 
 function grounded() { return !G.flying && horse.vy <= 0 && horse.y <= support() + .01; }
-function support() {
+function support() { const b = supportBlock(); return b ? b.h : 0; }
+function supportBlock() {
   // passeerde obstakels onder het paard dragen het (dan loopt het er bovenop overheen)
-  let s = 0;
-  for (const o of G.obstacles) if (o.passed && o.x < HX + FRONT * .8 && o.x + o.w > HX - BACK * .8) s = Math.max(s, o.h);
-  return s;
+  let best = null;
+  for (const o of G.obstacles) if (o.passed && o.x < HX + FRONT * .8 && o.x + o.w > HX - BACK * .8 && (!best || o.h > best.h)) best = o;
+  return best;
 }
+function nextBlock() { return G.obstacles.find(o => !o.passed); }
 
 function jump() {
   if (G.phase !== 'play' && G.phase !== 'demo') return;
@@ -212,6 +228,9 @@ function jump() {
   }
   if (grounded()) {
     horse.vy = JUMP_V; horse.airT = 0; sfx.jump();
+    // op/voor de trap: een kort hupje (langzamer vooruit), zodat hij precies op de volgende trede landt
+    const nb = nextBlock(), sb = supportBlock();
+    G.hop = !!((nb && nb.tier && nb.x - (HX + FRONT) < 20) || (sb && sb.tier));
     for (let i = 0; i < 8; i++) puff(HX + rnd(-4, 4), GROUND - horse.y);
   } else horse.buffer = .25;   // net te vroeg gedrukt: springt zodra hij landt
 }
@@ -257,12 +276,14 @@ function update(dt) {
   }
 
   // ---- wereld schuift (tenzij een obstakel in de weg staat) ----
-  let dx = SPEED * dt;
+  let dx = SPEED * dt * (G.hop ? .45 : 1);
   G.blocked = false;
   for (const o of G.obstacles) {
     if (o.passed) continue;
     const gap = o.x - (HX + FRONT);
-    if (horse.y >= o.h - 1) { if (gap - dx <= 0) { o.passed = true; if (o.tier && G.phase === 'play' && !G.flying) sfx.step(o.tier); } continue; }
+    // een trede kan alleen als het paard op de trede ervoor heeft gestaan (geen twee tegelijk), behalve als eenhoorn
+    const stepOk = !(o.tier > 1) || G.flying || G.gliding || (G.landed && G.landed.group === o.group && G.landed.tier >= o.tier - 1);
+    if (horse.y >= o.h - 1 && stepOk) { if (gap - dx <= 0) { o.passed = true; if (o.tier && G.phase === 'play' && !G.flying) sfx.step(o.tier); } continue; }
     if (gap - dx < 0) { dx = Math.max(0, gap); G.blocked = true; }
     break;
   }
@@ -281,7 +302,9 @@ function update(dt) {
       else { sfx.pass(); burst(o.x + o.w / 2, GROUND - o.h - 4, 10); }
     }
   }
-  G.obstacles = G.obstacles.filter(o => o.x + o.w > -10);
+  // een berg blijft heel tot zijn laatste stukje uit beeld is (de tekening heeft de trap nodig)
+  const gone = o => o.x + o.w <= -10 && !(o.group && G.obstacles.some(b => b.group === o.group && b.x + b.w > -10));
+  G.obstacles = G.obstacles.filter(o => !gone(o));
 
   // ---- nieuwe obstakels en wortels ----
   const last = G.obstacles[G.obstacles.length - 1];
@@ -329,12 +352,14 @@ function update(dt) {
       if (horse.y <= sup && horse.vy <= 0) {
         horse.y = sup; horse.vy = 0;
         if (horse.airT > .15) sfx.land();
+        G.hop = false;
         if (G.gliding) { G.gliding = false; burst(HX, GROUND - sup - 14, 24); }
         for (let i = 0; i < 6; i++) puff(HX + rnd(-5, 5), GROUND - sup);
         if (horse.buffer > 0) { horse.buffer = 0; jump(); }
       }
     } else { horse.y = sup; horse.vy = 0; horse.airT = 0; }
   }
+  if (grounded()) { const sb = supportBlock(); if (sb && sb.tier) G.landed = { group: sb.group, tier: sb.tier }; G.hop = false; }
   horse.buffer = Math.max(0, horse.buffer - dt);
   horse.bump = Math.max(0, (horse.bump || 0) - dt * 2.5);
   const inAir = G.flying || G.gliding || horse.y > support() + .5;
@@ -481,37 +506,42 @@ function drawObstacle(o) {
   }
 }
 function drawMountain(blocks) {
-  const x0 = blocks[0].x, x1 = blocks[blocks.length - 1].x + blocks[blocks.length - 1].w;
-  ctx.fillStyle = 'rgb(0 0 0 / .12)'; ellipse((x0 + x1) / 2, GROUND + .5, (x1 - x0) * .55, 1.6);
-  // rots
-  for (const b of blocks) { ctx.fillStyle = '#b08d6a'; roundRect(b.x, GROUND - b.h, b.w + .3, b.h, 1.2); ctx.fill(); }
-  for (const b of blocks) {
-    // schaduwkant aan de voorkant van elke trede omhoog, lichte kant aan de achterkant omlaag
-    ctx.fillStyle = b.tier ? '#977452' : '#c4a27e';
-    if (b.tier) ctx.fillRect(b.x, GROUND - b.h + 1.5, 2.2, b.h - 1.5);
-    else ctx.fillRect(b.x + b.w - 2.2, GROUND - b.h + 1.5, 2.2, b.h - 1.5);
-    // steentjes in de rots
+  const stairs = blocks.filter(b => !b.slope), top = stairs[stairs.length - 1];
+  if (!top) return;
+  const x0 = stairs[0].x, sx = top.x + top.w, sx1 = sx + SLOPE_W, th = top.h;
+  ctx.fillStyle = 'rgb(0 0 0 / .12)'; ellipse((x0 + sx1) / 2, GROUND + .5, (sx1 - x0) * .55, 1.6);
+  // helling rechts (glad, iets bol)
+  const slopePath = () => {
+    ctx.beginPath(); ctx.moveTo(sx - 1, GROUND); ctx.lineTo(sx - 1, GROUND - th); ctx.lineTo(sx, GROUND - th);
+    ctx.quadraticCurveTo(sx + SLOPE_W * .55, GROUND - th * .85, sx1, GROUND); ctx.closePath();
+  };
+  ctx.fillStyle = '#c4a27e'; slopePath(); ctx.fill();
+  // trap links
+  for (const b of stairs) { ctx.fillStyle = '#b08d6a'; roundRect(b.x, GROUND - b.h, b.w + .3, b.h, 1.2); ctx.fill(); }
+  for (const b of stairs) {
+    ctx.fillStyle = '#977452'; ctx.fillRect(b.x, GROUND - b.h + 1.5, 2, b.h - 1.5);   // schaduw op de voorkant van de trede
     ctx.fillStyle = '#9c7b5a';
-    for (let i = 0; i < Math.floor(b.w / 9); i++) {
+    for (let i = 0; i < Math.max(1, Math.floor(b.w / 9)); i++) {
       const r = (b.seed * 997 + i * 61.7) % 1, q = (b.seed * 431 + i * 17.3) % 1;
-      ellipse(b.x + 4 + r * (b.w - 8), GROUND - 3 - q * (b.h - 6), 1.6, 1);
-    }
-    // gras bovenop
-    ctx.fillStyle = '#6cc04a'; roundRect(b.x - .4, GROUND - b.h - 1, b.w + 1.1, 3, 1.4); ctx.fill();
-    ctx.fillStyle = '#8bd866'; ctx.fillRect(b.x + 1, GROUND - b.h - .6, b.w - 1.5, .8);
-    if (b.tier) {   // stipjes = hoeveelste trede
-      ctx.fillStyle = '#fff6b0';
-      for (let i = 0; i < b.tier; i++) star(b.x + 6 + i * 4.5, GROUND - b.h + 5, 1.6);
-    }
-    if (b.top) {   // vlaggetje op de top
-      const fx = b.x + b.w * .6, fy = GROUND - b.h - 1;
-      ctx.strokeStyle = '#6b4a2e'; ctx.lineWidth = .7; ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx, fy - 14); ctx.stroke();
-      const wave = reduceMotion ? 0 : Math.sin(G.time * 5) * 1;
-      ctx.fillStyle = '#ff6fa8';
-      ctx.beginPath(); ctx.moveTo(fx, fy - 14); ctx.quadraticCurveTo(fx + 4, fy - 13 + wave, fx + 8, fy - 11.5); ctx.quadraticCurveTo(fx + 4, fy - 10 - wave, fx, fy - 9); ctx.fill();
-      ctx.fillStyle = '#ffd23f'; circle(fx, fy - 14.3, .8);
+      ellipse(b.x + 4 + r * (b.w - 8), GROUND - 3 - q * (b.h - 8), 1.5, 1);
     }
   }
+  // gras op de helling en de treden
+  ctx.strokeStyle = '#6cc04a'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(sx, GROUND - th); ctx.quadraticCurveTo(sx + SLOPE_W * .55, GROUND - th * .85, sx1, GROUND); ctx.stroke();
+  for (const b of stairs) {
+    ctx.fillStyle = '#6cc04a'; roundRect(b.x - .4, GROUND - b.h - 1, b.w + 1.1, 3, 1.4); ctx.fill();
+    ctx.fillStyle = '#8bd866'; ctx.fillRect(b.x + 1, GROUND - b.h - .6, b.w - 1.5, .8);
+    ctx.fillStyle = '#fff6b0';   // sterretjes = hoeveelste trede
+    for (let i = 0; i < b.tier; i++) star(b.x + 5 + i * 4.5, GROUND - b.h + 5, 1.6);
+  }
+  // vlaggetje op de top
+  const fx = top.x + top.w * .55, fy = GROUND - th - 1;
+  ctx.strokeStyle = '#6b4a2e'; ctx.lineWidth = .7; ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx, fy - 14); ctx.stroke();
+  const wave = reduceMotion ? 0 : Math.sin(G.time * 5);
+  ctx.fillStyle = '#ff6fa8';
+  ctx.beginPath(); ctx.moveTo(fx, fy - 14); ctx.quadraticCurveTo(fx + 4, fy - 13 + wave, fx + 8, fy - 11.5); ctx.quadraticCurveTo(fx + 4, fy - 10 - wave, fx, fy - 9); ctx.fill();
+  ctx.fillStyle = '#ffd23f'; circle(fx, fy - 14.3, .8);
 }
 function roundRect(x, y, w, h, r) {
   ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
@@ -749,7 +779,10 @@ function startGame() {
     }
   } catch (e) {}
   G.phase = 'play';
-  G.obstacles = G.obstacles.filter(o => o.x < HX - BACK - o.w || o.x > HX + 40);   // niet meteen vastlopen
+  // niet meteen vastlopen: wat vlak bij het paard staat weg (een berg in z'n geheel)
+  const near = o => !(o.x < HX - BACK - o.w || o.x > HX + 40);
+  const nearGroups = new Set(G.obstacles.filter(near).map(o => o.group).filter(Boolean));
+  G.obstacles = G.obstacles.filter(o => !near(o) && !nearGroups.has(o.group));
   G.nextGap = Math.max(G.nextGap, 30);
   G.carrotT = rnd(5, 8);
 }
@@ -798,6 +831,7 @@ if (/[?&]auto/.test(location.search)) {
     maxBlock = Math.max(maxBlock, G.blockedT);
     if (G.flying && !wasFlying) carrots++;
     wasFlying = G.flying;
+    if (i % 5 === 0) try { draw(); } catch (e) { errs.add('teken-fout:' + e.message); }
     if (G.blockedT > .5) jump();
     // per sprong mag er maar één bergtrede bij komen (behalve als eenhoorn)
     const inAir = horse.y > support() + .5 || G.flying || G.gliding;
