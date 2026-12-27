@@ -1,6 +1,6 @@
 // Service worker: zorgt dat de spelletjes als app installeerbaar zijn en offline werken.
 // Nieuw spel of nieuwe bestanden? Zet ze in FILES en verhoog VERSION.
-const VERSION = 'spelletjes-v2';
+const VERSION = 'spelletjes-v3';
 
 const SOUNDS = [
   'bird1', 'bird2', 'bird3', 'bird4', 'cat1', 'cat2', 'cat3', 'cat4',
@@ -24,6 +24,7 @@ const FILES = [
   'games/ballonnen/',
   'games/grasmaaier/',
   'games/grasmaaier/three.min.js',
+  'games/paardje-springt/',
   ...SOUNDS,
 ];
 
