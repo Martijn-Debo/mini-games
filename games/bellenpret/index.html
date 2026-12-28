@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#8fd3ff">
+<link rel="manifest" href="../../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../../icons/apple-touch-icon.png">
+<title>Bellenpret</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #8fd3ff; color: #3a2e5c;
+    overscroll-behavior: none; touch-action: none;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    font-family: ui-rounded, "Nunito", system-ui, sans-serif;
+  }
+  canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  body.mouse canvas#game { cursor: none; }
+  body.idle, body.idle * { cursor: none !important; }
+
+  /* ---------- startscherm ---------- */
+  .overlay {
+    position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3vmin; background: radial-gradient(circle at 50% 50%, rgb(255 255 255 / .55), rgb(255 255 255 / .15) 60%, transparent 80%);
+    transition: opacity .5s;
+  }
+  .overlay.hidden { opacity: 0; pointer-events: none; }
+  .logo { font-size: 15vmin; line-height: 1; filter: drop-shadow(0 1vmin 1.5vmin rgb(0 0 0 / .15)); animation: bob 3s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-1.5vmin) scale(1.04, .97); } }
+  #start {
+    width: 26vmin; height: 26vmin; border-radius: 50%; border: 0;
+    background: radial-gradient(circle at 35% 30%, #7ff28a, #36b848 70%); color: #fff;
+    font-size: 13vmin; padding-left: 1.5vmin; line-height: 1;
+    box-shadow: 0 1.2vmin 0 #24863a, 0 2vmin 5vmin rgb(0 0 0 / .2); cursor: pointer; animation: pulse 1.4s ease-in-out infinite;
+  }
+  #start:focus-visible { outline: 1vmin solid #fff; outline-offset: 1vmin; }
+  #start:active { transform: translateY(1vmin); box-shadow: 0 .3vmin 0 #24863a; }
+  @keyframes pulse { 50% { transform: scale(1.06); } }
+
+  /* ---------- knoppen in de hoek (voor ouders) ---------- */
+  .corner { position: fixed; top: 16px; right: 16px; z-index: 15; display: flex; gap: 12px; transition: opacity .6s; }
+  .corner button {
+    position: relative; width: 64px; height: 64px; border-radius: 50%; border: 0; background: rgb(255 255 255 / .6);
+    font-size: 30px; padding: 0; cursor: pointer; box-shadow: 0 3px 10px rgb(0 0 0 / .12);
+  }
+  body.playing.idle .corner, body.playing.quiet .corner { opacity: .12; }
+  #home::after {
+    content: ""; position: absolute; inset: -4px; border-radius: 50%;
+    border: 5px solid #3a2e5c; opacity: 0; clip-path: inset(0 100% 0 0);
+  }
+  #home.hold::after { opacity: 1; clip-path: inset(0 0 0 0); transition: clip-path .9s linear; }
+
+  .chip {
+    position: fixed; right: 16px; bottom: 16px; z-index: 12; padding: 8px 14px; border-radius: 99px;
+    background: rgb(255 255 255 / .75); font-size: 18px; box-shadow: 0 3px 10px rgb(0 0 0 / .12); transition: opacity .6s;
+    max-width: 46vw;
+  }
+  .chip:empty { display: none; }
+  body.playing.idle .chip:not(.problem), body.playing.quiet .chip:not(.problem) { opacity: 0; }
+  body.playing .chip.problem { opacity: .7; }
+
+  #preview {
+    position: fixed; left: 16px; bottom: 16px; z-index: 12; width: 320px; aspect-ratio: 16 / 9;
+    border-radius: 16px; overflow: hidden; background: #1b1530; box-shadow: 0 4px 16px rgb(0 0 0 / .25); display: none;
+  }
+  #preview.on { display: block; }
+  #preview.mirror > * { transform: scaleX(-1); }
+  #preview video, #preview canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+
+  /* ---------- instellingen ---------- */
+  #settings {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 30; width: min(460px, 100vw); overflow-y: auto;
+    background: #fffaf0; box-shadow: -8px 0 30px rgb(0 0 0 / .25); padding: 20px 24px 40px;
+    transform: translateX(0); transition: transform .3s; user-select: text; -webkit-user-select: text; touch-action: pan-y;
+    font-size: 18px;
+  }
+  #settings.hidden { transform: translateX(105%); }
+  #settings header { display: flex; align-items: center; justify-content: space-between; }
+  #settings h2 { margin: 0; font-size: 28px; }
+  #settings h3 { margin: 22px 0 10px; font-size: 20px; color: #7a6aa8; }
+  #settings section { border-top: 2px solid #f0e6d2; }
+  #settings button, #settings select {
+    font: inherit; border: 0; border-radius: 14px; background: #efe6ff; color: inherit; padding: 10px 14px; cursor: pointer; min-height: 48px;
+  }
+  #settings button:focus-visible, #settings select:focus-visible, #settings input:focus-visible { outline: 3px solid #7a5cff; outline-offset: 2px; }
+  #closeSettings { width: 56px; height: 56px; border-radius: 50% !important; font-size: 26px; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg button.on { background: #7a5cff !important; color: #fff; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
+  .row input[type=range] { flex: 1; max-width: 220px; accent-color: #7a5cff; height: 32px; }
+  .row.check { justify-content: flex-start; }
+  .row.check input { width: 26px; height: 26px; accent-color: #7a5cff; }
+  #settings select { width: 100%; background: #fff; border: 2px solid #e5dcf5; }
+  .small { font-size: 14px; color: #7d7394; overflow-wrap: anywhere; }
+  .status { font-size: 16px; margin: 8px 0; }
+  .warn { font-size: 15px; color: #b5452a; }
+  .warn:empty { display: none; }
+  #qr { display: block; margin: 8px auto; border-radius: 12px; image-rendering: pixelated; width: 240px; height: 240px; background: #fff; }
+  .code { text-align: center; font-size: 22px; margin: 4px 0; letter-spacing: 2px; }
+  .box { display: none; }
+  .box.on { display: block; }
+  .wide { width: 100%; margin-top: 8px; }
+  kbd { background: #efe6ff; border-radius: 6px; padding: 1px 6px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .logo, #start { animation: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="title" class="overlay">
+  <div class="logo">🫧</div>
+  <button id="start" aria-label="Start">▶</button>
+</div>
+
+<div class="corner">
+  <button id="gear" aria-label="Instellingen">⚙️</button>
+  <button id="home" aria-label="Terug (ingedrukt houden)">🏠</button>
+</div>
+<div id="chip" class="chip"></div>
+<div id="preview"><canvas id="previewCanvas" width="320" height="180"></canvas></div>
+
+<aside id="settings" class="hidden" aria-label="Instellingen">
+  <header>
+    <h2>Instellingen</h2>
+    <button id="closeSettings" aria-label="Sluiten">✕</button>
+  </header>
+
+  <section>
+    <h3>Besturing</h3>
+    <div class="seg" id="inputSeg">
+      <button data-v="camera">📷 Camera</button>
+      <button data-v="phone">📱 Telefoon</button>
+      <button data-v="mouse">🖱️ Muis (test)</button>
+    </div>
+    <div class="box" id="camBox">
+      <p class="small">Een webcam aan deze computer, bij voorkeur boven of onder de tv, gericht op de kinderen.</p>
+      <select id="camSelect" aria-label="Camera"></select>
+      <p class="status" id="camStatus"></p>
+    </div>
+    <div class="box" id="phoneBox">
+      <p class="small">Scan de code met de telefoon die als camera dient. Zet die telefoon liggend boven of onder de tv. De telefoon herkent de bewegingen zelf en stuurt alleen coördinaten, geen beelden.</p>
+      <canvas id="qr" width="240" height="240"></canvas>
+      <p class="code">Code: <b id="roomCode"></b></p>
+      <p class="small" id="qrUrl"></p>
+      <p class="status" id="linkStatus"></p>
+      <p class="warn" id="httpsWarn"></p>
+      <button id="newRoom">Nieuwe code</button>
+    </div>
+    <div class="box" id="mouseBox">
+      <p class="small">Testmodus zonder camera: beweeg de muis (of vinger) over het spel. Toets <kbd>2</kbd> zet een tweede, gespiegelde speler aan of uit.</p>
+    </div>
+  </section>
+
+  <section>
+    <h3>Beweging</h3>
+    <label class="row">Gevoeligheid <input type="range" id="sens" min="0.6" max="1.6" step="0.05"></label>
+    <p class="small">Hoger = kleinere bewegingen nodig om overal te komen.</p>
+    <label class="row check"><input type="checkbox" id="mirror"> Spiegelen (links is links)</label>
+    <label class="row check"><input type="checkbox" id="preview"> Camerabeeld tonen</label>
+    <label class="row check"><input type="checkbox" id="debug"> Debugweergave bewegingsherkenning</label>
+  </section>
+
+  <section>
+    <h3>Bellen</h3>
+    <div class="row">Grootte
+      <div class="seg" id="sizeSeg"><button data-v="0.8">Klein</button><button data-v="1">Normaal</button><button data-v="1.25">Groot</button></div>
+    </div>
+    <div class="row">Aantal
+      <div class="seg" id="countSeg"><button data-v="4">Weinig</button><button data-v="6">Normaal</button><button data-v="9">Veel</button></div>
+    </div>
+  </section>
+
+  <section>
+    <h3>Geluid en scherm</h3>
+    <label class="row">Volume <input type="range" id="vol" min="0" max="1" step="0.05"></label>
+    <label class="row check"><input type="checkbox" id="music"> Achtergrondmuziek</label>
+    <label class="row check"><input type="checkbox" id="autoFs"> Volledig scherm bij start</label>
+    <button id="fsBtn" class="wide">⛶ Volledig scherm aan/uit</button>
+  </section>
+
+  <section>
+    <button id="homeBtn2" class="wide">🏠 Terug naar het overzicht</button>
+    <p class="small">Toetsen: <kbd>S</kbd> instellingen, <kbd>F</kbd> volledig scherm, <kbd>D</kbd> debug, <kbd>Enter</kbd> start.</p>
+  </section>
+</aside>
+
+<script type="module" src="js/game.js"></script>
+</body>
+</html>

@@ -1,6 +1,12 @@
 // Service worker: zorgt dat de spelletjes als app installeerbaar zijn en offline werken.
 // Nieuw spel of nieuwe bestanden? Zet ze in FILES en verhoog VERSION.
-const VERSION = 'spelletjes-v6';
+const VERSION = 'spelletjes-v7';
+// Grote bestanden die zelden veranderen (zoals het bewegingsherkenningsmodel van Bellenpret, ~19 MB).
+// Die staan in een eigen cache die bij een nieuwe VERSION blijft staan, en worden pas opgehaald
+// als ze echt nodig zijn (eerste keer camera gebruiken), zodat niet elke installatie ze binnenhaalt.
+// Verandert er een groot bestand? Verhoog dan LARGE.
+const LARGE = 'groot-v1';
+const isLarge = url => url.pathname.includes('/games/bellenpret/vendor/mediapipe/');
 
 const SOUNDS = [
   'bird1', 'bird2', 'bird3', 'bird4', 'cat1', 'cat2', 'cat3', 'cat4',
@@ -25,6 +31,17 @@ const FILES = [
   'games/grasmaaier/',
   'games/grasmaaier/three.min.js',
   'games/paardje-springt/',
+  'games/bellenpret/',
+  'games/bellenpret/camera.html',
+  'games/bellenpret/js/game.js',
+  'games/bellenpret/js/audio.js',
+  'games/bellenpret/js/worlds.js',
+  'games/bellenpret/js/tracker.js',
+  'games/bellenpret/js/pose.js',
+  'games/bellenpret/js/pose-worker.js',
+  'games/bellenpret/js/link.js',
+  'games/bellenpret/vendor/qrcode.mjs',
+  ...['cow1', 'pig1', 'cat2', 'dog1', 'frog1', 'monkey1', 'lion1', 'chicken3', 'elephant1'].map(n => `games/bellenpret/geluiden/${n}.mp3`),
   ...SOUNDS,
 ];
 
@@ -36,7 +53,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== LARGE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -45,7 +62,18 @@ self.addEventListener('activate', e => {
 // (een update is er dus bij de volgende keer openen). Geluiden en plaatjes: alleen cache.
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return;
+  if (isLarge(url)) {
+    e.respondWith(caches.open(LARGE).then(async cache => {
+      const hit = await cache.match(req, { ignoreSearch: true });
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok && res.type === 'basic') cache.put(req, res.clone());
+      return res;
+    }));
+    return;
+  }
   const refresh = req.mode === 'navigate' || /\.(html|json|webmanifest)$|\/$/.test(new URL(req.url).pathname);
   e.respondWith(caches.open(VERSION).then(async cache => {
     const hit = await cache.match(req, { ignoreSearch: true });

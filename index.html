@@ -100,7 +100,7 @@
     { icon: '🎈', color: '#ffc2c2', title: 'Ballonnen', href: 'games/ballonnen/' },
     { icon: '🚜', color: '#c8f0a0', title: 'Grasmaaier', href: 'games/grasmaaier/' },
     { icon: '🦄', color: '#ffd6f0', title: 'Paardje springt', href: 'games/paardje-springt/' },
-    { icon: '🫧', color: '#b8e6ff', title: 'Zeepbellen' },
+    { icon: '🫧', color: '#b8e6ff', title: 'Bellenpret (tv + camera)', href: 'games/bellenpret/' },
     { icon: '🎨', color: '#ffc2e0', title: 'Kleuren' },
     { icon: '🔢', color: '#d4f0b0', title: 'Tellen' },
     { icon: '🧩', color: '#e3d0ff', title: 'Puzzel' },
@@ -149,7 +149,7 @@
   // Laat zien welke versie in de cache staat, en haalt bij een tik alles opnieuw op:
   // service worker en cache weg, pagina herladen; de service worker zet daarna alles vers in de cache.
   const updateBtn = document.getElementById('update');
-  const showVersion = () => window.caches && caches.keys().then(k => { document.getElementById('version').textContent = k.join(' '); }).catch(() => {});
+  const showVersion = () => window.caches && caches.keys().then(k => { document.getElementById('version').textContent = k.filter(n => !n.startsWith('groot-')).join(' '); }).catch(() => {});
   showVersion();
   if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then(showVersion);
   updateBtn.addEventListener('click', async () => {

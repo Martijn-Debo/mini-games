@@ -1,0 +1,14 @@
+{
+  "name": "bellenpret",
+  "private": true,
+  "description": "Bellenpret: zeepbellen knappen met je handen (camera + tv). Werkt ook zonder build-stap; Vite is alleen een handige ontwikkelserver met https.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:lan": "vite --host"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-basic-ssl": "^2.0.0",
+    "vite": "^7.0.0"
+  }
+}
