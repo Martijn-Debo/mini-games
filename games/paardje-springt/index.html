@@ -764,6 +764,28 @@ addEventListener('keydown', e => {
   if ([' ', 'ArrowUp', 'Enter', 'w'].includes(e.key)) { e.preventDefault(); if (G.phase === 'play') jump(); }
 });
 
+// Spelcontroller (Xbox, PlayStation, Switch...): elke knop = springen, op het startscherm = starten.
+// Alleen het moment van indrukken telt, vasthouden springt niet steeds opnieuw.
+let padDown = new Set();
+function pollGamepads() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  const now = new Set();
+  let pressed = false;
+  for (const pad of pads) {
+    if (!pad) continue;
+    pad.buttons.forEach((b, i) => {
+      if (!b.pressed) return;
+      const id = pad.index + ':' + i;
+      now.add(id);
+      if (!padDown.has(id)) pressed = true;
+    });
+  }
+  padDown = now;
+  if (!pressed) return;
+  if (G.phase === 'play') { if (AC) AC.resume(); jump(); }
+  else if (!portrait.matches && !document.getElementById('title').classList.contains('hidden')) startGame();
+}
+
 // ---------- start / ouder-knop ----------
 function startGame() {
   document.getElementById('title').classList.add('hidden');
@@ -810,6 +832,7 @@ let last = performance.now();
 const portrait = matchMedia('(orientation: portrait)');
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 1 / 20); last = now;
+  pollGamepads();
   if (!portrait.matches) {
     if (G.phase === 'title') G.phase = 'demo';   // achter het startscherm rent het paardje alvast
     update(dt);

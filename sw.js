@@ -1,6 +1,6 @@
 // Service worker: zorgt dat de spelletjes als app installeerbaar zijn en offline werken.
 // Nieuw spel of nieuwe bestanden? Zet ze in FILES en verhoog VERSION.
-const VERSION = 'spelletjes-v7';
+const VERSION = 'spelletjes-v8';
 // Grote bestanden die zelden veranderen (zoals het bewegingsherkenningsmodel van Bellenpret, ~19 MB).
 // Die staan in een eigen cache die bij een nieuwe VERSION blijft staan, en worden pas opgehaald
 // als ze echt nodig zijn (eerste keer camera gebruiken), zodat niet elke installatie ze binnenhaalt.
